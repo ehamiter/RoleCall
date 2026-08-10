@@ -91,8 +91,10 @@ struct DetailSection<Content: View>: View {
     }
 }
 
-/// Label/value row used throughout the detail cards.
-struct DetailRow: View {
+/// Label/value row used throughout the detail cards. Unlike the form-style
+/// `DetailRow` in ServerCapabilitiesView, this keeps a fixed label column so
+/// long values wrap cleanly underneath each other.
+struct DetailFactRow: View {
     let label: String
     let value: String
 

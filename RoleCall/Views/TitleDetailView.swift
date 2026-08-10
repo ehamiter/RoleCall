@@ -420,10 +420,10 @@ struct TitleDetailView: View {
             DetailSection("Crew") {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(directors) { director in
-                        DetailRow(label: "Director", value: director.tag)
+                        DetailFactRow(label: "Director", value: director.tag)
                     }
                     ForEach(plexItem?.writers ?? []) { writer in
-                        DetailRow(label: "Writer", value: writer.tag)
+                        DetailFactRow(label: "Writer", value: writer.tag)
                     }
                 }
             }
@@ -438,27 +438,27 @@ struct TitleDetailView: View {
             DetailSection("Series") {
                 VStack(alignment: .leading, spacing: 8) {
                     if let range = show.airYearRange {
-                        DetailRow(label: "Aired", value: range)
+                        DetailFactRow(label: "Aired", value: range)
                     }
                     if let seasons = show.numberOfSeasons, let episodes = show.numberOfEpisodes {
-                        DetailRow(label: "Episodes", value: "\(seasons) seasons · \(episodes) episodes")
+                        DetailFactRow(label: "Episodes", value: "\(seasons) seasons · \(episodes) episodes")
                     }
                     if let status = show.status, !status.isEmpty {
-                        DetailRow(label: "Status", value: status)
+                        DetailFactRow(label: "Status", value: status)
                     }
                     if let type = show.type, !type.isEmpty {
-                        DetailRow(label: "Type", value: type)
+                        DetailFactRow(label: "Type", value: type)
                     }
                     let creators = (show.createdBy ?? []).compactMap { $0.name }
                     if !creators.isEmpty {
-                        DetailRow(label: "Created by", value: creators.joined(separator: ", "))
+                        DetailFactRow(label: "Created by", value: creators.joined(separator: ", "))
                     }
                     let networks = (show.networks ?? []).map { $0.name }
                     if !networks.isEmpty {
-                        DetailRow(label: "Network", value: networks.joined(separator: ", "))
+                        DetailFactRow(label: "Network", value: networks.joined(separator: ", "))
                     }
                     if let next = show.nextEpisodeToAir, let air = TMDBDate.longString(from: next.airDate) {
-                        DetailRow(label: "Next episode", value: "\(next.name ?? "TBA") — \(air)")
+                        DetailFactRow(label: "Next episode", value: "\(next.name ?? "TBA") — \(air)")
                     }
                 }
             }
@@ -472,7 +472,7 @@ struct TitleDetailView: View {
             DetailSection("Details") {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(rows) { row in
-                        DetailRow(label: row.label, value: row.value)
+                        DetailFactRow(label: row.label, value: row.value)
                     }
                 }
             }

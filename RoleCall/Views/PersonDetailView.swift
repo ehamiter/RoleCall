@@ -145,7 +145,7 @@ struct PersonDetailView: View {
             DetailSection("Personal Details") {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(rows) { row in
-                        DetailRow(label: row.label, value: row.value)
+                        DetailFactRow(label: row.label, value: row.value)
                     }
                 }
             }
