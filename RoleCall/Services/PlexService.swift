@@ -1143,6 +1143,13 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
             let art = attributeDict["art"]
             let originallyAvailableAt = attributeDict["originallyAvailableAt"]
 
+            // TV episodes carry the series/season context in the grandparent/parent attributes
+            let type = attributeDict["type"]
+            let grandparentTitle = attributeDict["grandparentTitle"]
+            let parentTitle = attributeDict["parentTitle"]
+            let index = attributeDict["index"].flatMap { Int($0) }
+            let parentIndex = attributeDict["parentIndex"].flatMap { Int($0) }
+
             currentMovie = MovieMetadata(
                 id: id,
                 title: title,
@@ -1159,6 +1166,11 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
                 art: art,
                 originallyAvailableAt: originallyAvailableAt,
                 guid: nil, // Will be parsed from XML attributes if present
+                type: type,
+                grandparentTitle: grandparentTitle,
+                parentTitle: parentTitle,
+                index: index,
+                parentIndex: parentIndex,
                 roles: [],
                 directors: [],
                 writers: [],
@@ -1255,6 +1267,11 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
                     art: movie.art,
                     originallyAvailableAt: movie.originallyAvailableAt,
                     guid: movie.guid,
+                    type: movie.type,
+                    grandparentTitle: movie.grandparentTitle,
+                    parentTitle: movie.parentTitle,
+                    index: movie.index,
+                    parentIndex: movie.parentIndex,
                     roles: movie.roles,
                     directors: movie.directors,
                     writers: movie.writers,
@@ -1298,6 +1315,11 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
                     art: movie.art,
                     originallyAvailableAt: movie.originallyAvailableAt,
                     guid: movie.guid,
+                    type: movie.type,
+                    grandparentTitle: movie.grandparentTitle,
+                    parentTitle: movie.parentTitle,
+                    index: movie.index,
+                    parentIndex: movie.parentIndex,
                     roles: roles,
                     directors: movie.directors,
                     writers: movie.writers,
