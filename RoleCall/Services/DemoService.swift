@@ -131,6 +131,11 @@ class DemoService {
             art: "https://m.media-amazon.com/images/M/MV5BMDM4OWFhYjEtNTE5Yy00NjcyLTg5N2UtZDQwNDZlYjlmNDU5XkEyXkFqcGc@._V1_.jpg",
             originallyAvailableAt: "1946-12-20",
             guid: "imdb://tt0038650",
+            type: "movie",
+            grandparentTitle: nil,
+            parentTitle: nil,
+            index: nil,
+            parentIndex: nil,
             roles: mockRoles,
             directors: [MovieDirector(id: "nm0001008", tag: "Frank Capra", thumb: "https://m.media-amazon.com/images/M/MV5BNGNjYTM0MmMtYmMwZC00NWRjLWE3MDAtNDEyYWY3NWIzZTM1XkEyXkFqcGc@._V1_.jpg")],
             writers: [

@@ -391,6 +391,13 @@ struct MovieMetadata: Codable, Identifiable {
     let originallyAvailableAt: String?
     let guid: String? // External metadata provider ID
 
+    // TV episode fields (nil for movies)
+    let type: String? // "movie", "episode", etc.
+    let grandparentTitle: String? // Series name for an episode
+    let parentTitle: String? // Season name for an episode
+    let index: Int? // Episode number within its season
+    let parentIndex: Int? // Season number
+
     // Cast and Crew
     let roles: [MovieRole]?
     let directors: [MovieDirector]?
@@ -404,6 +411,7 @@ struct MovieMetadata: Codable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id = "ratingKey"
         case title, year, studio, summary, rating, audienceRating, audienceRatingImage, contentRating, duration, tagline, thumb, art, originallyAvailableAt, guid
+        case type, grandparentTitle, parentTitle, index, parentIndex
         case roles = "Role"
         case directors = "Director"
         case writers = "Writer"
@@ -414,6 +422,45 @@ struct MovieMetadata: Codable, Identifiable {
         case ultraBlurColors = "UltraBlurColors"
     }
     
+    // MARK: - TV episode helpers
+
+    /// True when the playing item is a TV episode rather than a movie.
+    var isEpisode: Bool {
+        if let type = type, !type.isEmpty {
+            return type.lowercased() == "episode"
+        }
+        // Older/partial responses may omit `type`; a series name is the giveaway.
+        return !(grandparentTitle ?? "").isEmpty
+    }
+
+    /// Series name when a TV episode is playing, otherwise nil.
+    var showTitle: String? {
+        guard isEpisode else { return nil }
+        guard let grandparentTitle = grandparentTitle, !grandparentTitle.isEmpty else { return nil }
+        return grandparentTitle
+    }
+
+    /// Compact season/episode label, e.g. "S2 E5". Falls back to the season
+    /// name when Plex doesn't provide the numeric indexes.
+    var seasonEpisodeLabel: String? {
+        guard isEpisode else { return nil }
+        if let parentIndex = parentIndex, let index = index {
+            return "S\(parentIndex) E\(index)"
+        }
+        if let index = index {
+            return "E\(index)"
+        }
+        guard let parentTitle = parentTitle, !parentTitle.isEmpty else { return nil }
+        return parentTitle
+    }
+
+    /// Single-line title for sheets and navigation bars — "Show — Episode" for episodes.
+    var displayTitle: String {
+        let itemTitle = title ?? "Unknown Title"
+        guard let showTitle = showTitle else { return itemTitle }
+        return "\(showTitle) — \(itemTitle)"
+    }
+
     // Extract IMDb ID from guid or guids array
     var imdbID: String? {
         // Check the main guid field first

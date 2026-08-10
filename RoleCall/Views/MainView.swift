@@ -172,13 +172,30 @@ struct MainView: View {
                         print("🎬 MainView: isMovieInfoExpanded is now: \(isMovieInfoExpanded)")
                     }
                 
-                HStack {
-                    Text(movie.title ?? "Unknown Title")
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.primary)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline) {
+                    // ✦ For a TV episode the series is the headline and the episode
+                    //   reads as a secondary line; movies keep their single title.
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(movie.showTitle ?? movie.title ?? "Unknown Title")
+                            .font(.title2)
+                            .fontWeight(.semibold)
+                            .foregroundColor(.primary)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if movie.showTitle != nil {
+                            let episodeLine = [movie.seasonEpisodeLabel, movie.title]
+                                .compactMap { $0 }
+                                .joined(separator: "  ·  ") // ✦ same separator as the metadata line below
+                            if !episodeLine.isEmpty {
+                                Text(episodeLine)
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
 
                     Image(systemName: "chevron.down")
                         .font(.caption)
@@ -649,7 +666,7 @@ struct MainView: View {
             if let movie = movieMetadata {
                 PosterDetailView(
                     posterURL: posterURL(for: movie.thumb),
-                    movieTitle: movie.title ?? "Unknown Title"
+                    movieTitle: movie.displayTitle // ✦ "Show — Episode" when a TV episode is playing
                 )
             }
         }

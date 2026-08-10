@@ -57,7 +57,7 @@ struct MovieDetailView: View {
                     scrollContent
                 }
             }
-            .navigationTitle(plexMovieMetadata?.title ?? movieDetails?.displayTitle ?? "Movie Details")
+            .navigationTitle(plexMovieMetadata?.displayTitle ?? movieDetails?.displayTitle ?? "Movie Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -75,7 +75,7 @@ struct MovieDetailView: View {
             if let details = movieDetails {
                 PosterDetailView(
                     posterURL: imdbService.posterImageURL(path: details.posterPath, size: .original),
-                    movieTitle: plexMovieMetadata?.title ?? details.displayTitle
+                    movieTitle: plexMovieMetadata?.displayTitle ?? details.displayTitle
                 )
             }
         }
@@ -129,7 +129,7 @@ struct MovieDetailView: View {
             }
             
             // Movie Title
-            Text(plexMovieMetadata?.title ?? details.displayTitle)
+            Text(plexMovieMetadata?.displayTitle ?? details.displayTitle)
                 .font(.title)
                 .fontWeight(.bold)
                 .multilineTextAlignment(.center)
