@@ -1119,6 +1119,8 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
     private var guids: [MovieGuid] = []
     private var genres: [MovieGenre] = []
     private var countries: [MovieCountry] = []
+    private var directors: [MovieDirector] = []
+    private var writers: [MovieWriter] = []
     private var movies: [MovieMetadata] = []
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String : String] = [:]) {
@@ -1149,6 +1151,9 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
             let parentTitle = attributeDict["parentTitle"]
             let index = attributeDict["index"].flatMap { Int($0) }
             let parentIndex = attributeDict["parentIndex"].flatMap { Int($0) }
+            // Series/season GUIDs let TMDB resolve an episode's show directly
+            let grandparentGuid = attributeDict["grandparentGuid"]
+            let parentGuid = attributeDict["parentGuid"]
 
             currentMovie = MovieMetadata(
                 id: id,
@@ -1165,25 +1170,30 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
                 thumb: thumb,
                 art: art,
                 originallyAvailableAt: originallyAvailableAt,
-                guid: nil, // Will be parsed from XML attributes if present
+                guid: attributeDict["guid"],
                 type: type,
                 grandparentTitle: grandparentTitle,
                 parentTitle: parentTitle,
                 index: index,
                 parentIndex: parentIndex,
+                grandparentGuid: grandparentGuid,
+                parentGuid: parentGuid,
                 roles: [],
                 directors: [],
                 writers: [],
                 genres: [],
                 countries: [],
                 ratings: [],
-                guids: nil, // Will be populated from Guid elements if present
+                guids: nil, // Populated from the Guid child elements below
                 ultraBlurColors: nil
             )
             roles = []
             ratings = []
             genres = []
             countries = []
+            guids = []
+            directors = []
+            writers = []
 
         case "Role":
             let id = attributeDict["id"] ?? ""
@@ -1231,10 +1241,24 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
         case "Country":
             let id = attributeDict["id"] ?? ""
             let tag = attributeDict["tag"] ?? ""
-            
+
             let country = MovieCountry(id: id, tag: tag)
             countries.append(country)
             print("🌍 DEBUG: Parsed Country: id=\(id), tag=\(tag)")
+
+        case "Director":
+            directors.append(MovieDirector(
+                id: attributeDict["id"] ?? "",
+                tag: attributeDict["tag"] ?? "",
+                thumb: attributeDict["thumb"]
+            ))
+
+        case "Writer":
+            writers.append(MovieWriter(
+                id: attributeDict["id"] ?? "",
+                tag: attributeDict["tag"] ?? "",
+                thumb: attributeDict["thumb"]
+            ))
 
         case "UltraBlurColors":
             let topLeft = attributeDict["topLeft"]
@@ -1242,47 +1266,12 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
             let bottomLeft = attributeDict["bottomLeft"]
             let bottomRight = attributeDict["bottomRight"]
 
-            let ultraBlurColors = UltraBlurColors(
+            currentMovie?.ultraBlurColors = UltraBlurColors(
                 bottomLeft: bottomLeft,
                 bottomRight: bottomRight,
                 topLeft: topLeft,
                 topRight: topRight
             )
-
-            // Update the current movie with ultra blur colors
-            if var movie = currentMovie {
-                movie = MovieMetadata(
-                    id: movie.id,
-                    title: movie.title,
-                    year: movie.year,
-                    studio: movie.studio,
-                    summary: movie.summary,
-                    rating: movie.rating,
-                    audienceRating: movie.audienceRating,
-                    audienceRatingImage: movie.audienceRatingImage,
-                    contentRating: movie.contentRating,
-                    duration: movie.duration,
-                    tagline: movie.tagline,
-                    thumb: movie.thumb,
-                    art: movie.art,
-                    originallyAvailableAt: movie.originallyAvailableAt,
-                    guid: movie.guid,
-                    type: movie.type,
-                    grandparentTitle: movie.grandparentTitle,
-                    parentTitle: movie.parentTitle,
-                    index: movie.index,
-                    parentIndex: movie.parentIndex,
-                    roles: movie.roles,
-                    directors: movie.directors,
-                    writers: movie.writers,
-                    genres: movie.genres,
-                    countries: movie.countries,
-                    ratings: movie.ratings,
-                    guids: movie.guids,
-                    ultraBlurColors: ultraBlurColors
-                )
-                currentMovie = movie
-            }
 
         default:
             break
@@ -1299,38 +1288,15 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
 
         case "Video":
             if var movie = currentMovie {
-                movie = MovieMetadata(
-                    id: movie.id,
-                    title: movie.title,
-                    year: movie.year,
-                    studio: movie.studio,
-                    summary: movie.summary,
-                    rating: movie.rating,
-                    audienceRating: movie.audienceRating,
-                    audienceRatingImage: movie.audienceRatingImage,
-                    contentRating: movie.contentRating,
-                    duration: movie.duration,
-                    tagline: movie.tagline,
-                    thumb: movie.thumb,
-                    art: movie.art,
-                    originallyAvailableAt: movie.originallyAvailableAt,
-                    guid: movie.guid,
-                    type: movie.type,
-                    grandparentTitle: movie.grandparentTitle,
-                    parentTitle: movie.parentTitle,
-                    index: movie.index,
-                    parentIndex: movie.parentIndex,
-                    roles: roles,
-                    directors: movie.directors,
-                    writers: movie.writers,
-                    genres: genres.isEmpty ? nil : genres,
-                    countries: countries.isEmpty ? nil : countries,
-                    ratings: ratings,
-                    guids: guids.isEmpty ? nil : guids,
-                    ultraBlurColors: movie.ultraBlurColors
-                )
+                movie.roles = roles
+                movie.directors = directors.isEmpty ? nil : directors
+                movie.writers = writers.isEmpty ? nil : writers
+                movie.genres = genres.isEmpty ? nil : genres
+                movie.countries = countries.isEmpty ? nil : countries
+                movie.ratings = ratings
+                movie.guids = guids.isEmpty ? nil : guids
                 movies.append(movie)
-                print("🎬 DEBUG: Movie completed with \(genres.count) genres and \(countries.count) countries")
+                print("🎬 DEBUG: Movie completed with \(roles.count) roles, \(genres.count) genres, \(countries.count) countries, \(guids.count) guids")
             }
             currentMovie = nil
             roles = []
@@ -1338,6 +1304,8 @@ class MovieMetadataXMLParserDelegate: NSObject, XMLParserDelegate {
             guids = []
             genres = []
             countries = []
+            directors = []
+            writers = []
 
         case "MediaContainer":
             let container = PlexMovieMetadataResponse.MovieMetadataContainer(

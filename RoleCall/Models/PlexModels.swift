@@ -108,120 +108,6 @@ struct PlexCapabilitiesResponse: Codable {
     }
 }
 
-// MARK: - New IMDb API (imdbapi.dev) Models
-
-// Search Titles Response
-struct SearchTitlesResponse: Codable {
-    let titles: [APITitle]
-}
-
-// Title model (used by search and detail)
-struct APITitle: Codable {
-    let id: String
-    let type: String?
-    let isAdult: Bool?
-    let primaryTitle: String?
-    let originalTitle: String?
-    let primaryImage: APIImage?
-    let startYear: Int?
-    let endYear: Int?
-    let runtimeSeconds: Int?
-    let plot: String?
-    let genres: [String]?
-    let rating: APIRating?
-}
-
-struct APIRating: Codable {
-    let aggregateRating: Double?
-    let voteCount: Int?
-}
-
-struct APIImage: Codable {
-    let url: String?
-    let width: Int?
-    let height: Int?
-}
-
-// Name (person) model
-struct APIName: Codable {
-    let id: String
-    let displayName: String
-    let alternativeNames: [String]?
-    let primaryImage: APIImage?
-    let primaryProfessions: [String]?
-    let biography: String?
-    let heightCm: Int?
-    let birthName: String?
-    let birthDate: APIPrecisionDate?
-    let birthLocation: String?
-    let deathDate: APIPrecisionDate?
-    let deathLocation: String?
-    let deathReason: String?
-    let meterRanking: APIMeterRanking?
-}
-
-struct APIMeterRanking: Codable {
-    let currentRank: Int?
-    let changeDirection: String?
-    let difference: Int?
-}
-
-struct APIPrecisionDate: Codable {
-    let year: Int?
-    let month: Int?
-    let day: Int?
-}
-
-// Filmography and Credits
-struct APIFilmographyResponse: Codable {
-    let credits: [APICredit]
-    let totalCount: Int?
-    let nextPageToken: String?
-}
-
-struct APICreditsResponse: Codable {
-    let credits: [APICredit]
-}
-
-struct APICredit: Codable {
-    let title: APITitle?
-    let name: APIName?
-    let category: String?
-    let characters: [String]?
-    let episodeCount: Int?
-}
-
-// MARK: - IMDb Images Response
-struct APIImagesResponse: Codable {
-    let images: [APIImage]
-    let totalCount: Int?
-    let nextPageToken: String?
-}
-
-// MARK: - IMDb Relationships Response
-struct APIRelationshipsResponse: Codable {
-    let relationships: [APIRelationship]
-}
-
-struct APIRelationship: Codable {
-    let relationType: String?
-    let name: APIName
-    let attributes: [String]?
-}
-
-// MARK: - IMDb Trivia Response
-struct APITriviaResponse: Codable {
-    let trivia: [APITriviaItem]
-    let totalCount: Int?
-    let nextPageToken: String?
-}
-
-struct APITriviaItem: Codable, Identifiable {
-    let id: String
-    let text: String
-    let interestCount: Int?
-    let voteCount: Int?
-}
 
 // MARK: - Plex Activities Response
 struct PlexActivitiesResponse: Codable {
@@ -397,21 +283,27 @@ struct MovieMetadata: Codable, Identifiable {
     let parentTitle: String? // Season name for an episode
     let index: Int? // Episode number within its season
     let parentIndex: Int? // Season number
+    // Legacy Plex agents put the series/season provider IDs here; the modern
+    // agent uses opaque plex:// values, in which case these yield nothing and
+    // the episode's own Guid entries do the work instead.
+    var grandparentGuid: String? // Series GUID for an episode
+    var parentGuid: String? // Season GUID for an episode
 
-    // Cast and Crew
-    let roles: [MovieRole]?
-    let directors: [MovieDirector]?
-    let writers: [MovieWriter]?
-    let genres: [MovieGenre]?
-    let countries: [MovieCountry]?
-    let ratings: [MovieRating]?
-    let guids: [MovieGuid]? // External IDs array
-    let ultraBlurColors: UltraBlurColors?
+    // Cast and Crew. These are `var` so the XML parser can fill them in as the
+    // child elements arrive, instead of rebuilding the whole struct each time.
+    var roles: [MovieRole]?
+    var directors: [MovieDirector]?
+    var writers: [MovieWriter]?
+    var genres: [MovieGenre]?
+    var countries: [MovieCountry]?
+    var ratings: [MovieRating]?
+    var guids: [MovieGuid]? // External IDs array
+    var ultraBlurColors: UltraBlurColors?
 
     private enum CodingKeys: String, CodingKey {
         case id = "ratingKey"
         case title, year, studio, summary, rating, audienceRating, audienceRatingImage, contentRating, duration, tagline, thumb, art, originallyAvailableAt, guid
-        case type, grandparentTitle, parentTitle, index, parentIndex
+        case type, grandparentTitle, parentTitle, index, parentIndex, grandparentGuid, parentGuid
         case roles = "Role"
         case directors = "Director"
         case writers = "Writer"
@@ -461,39 +353,49 @@ struct MovieMetadata: Codable, Identifiable {
         return "\(showTitle) — \(itemTitle)"
     }
 
-    // Extract IMDb ID from guid or guids array
-    var imdbID: String? {
-        // Check the main guid field first
-        if let guid = guid {
-            if let imdbID = extractIMDbID(from: guid) {
-                return imdbID
+    // MARK: - External provider IDs
+
+    /// IMDb ID of this item (the episode itself, for episodes).
+    var imdbID: String? { externalID(schemes: ["imdb"]) }
+
+    /// TMDB ID of this item. For an episode this is the *episode's* TMDB id,
+    /// not the series — use `showTmdbID` for the series.
+    var tmdbID: Int? { externalID(schemes: ["tmdb", "themoviedb"]).flatMap { Int($0) } }
+
+    /// TVDB ID of this item.
+    var tvdbID: Int? { externalID(schemes: ["tvdb", "thetvdb"]).flatMap { Int($0) } }
+
+    /// Series-level IDs, available when the server used a legacy agent.
+    var showImdbID: String? { Self.externalID(from: grandparentGuid, schemes: ["imdb"]) }
+    var showTmdbID: Int? { Self.externalID(from: grandparentGuid, schemes: ["tmdb", "themoviedb"]).flatMap { Int($0) } }
+    var showTvdbID: Int? { Self.externalID(from: grandparentGuid, schemes: ["tvdb", "thetvdb"]).flatMap { Int($0) } }
+
+    /// Looks through the primary guid and the `Guid` array for a provider ID.
+    private func externalID(schemes: [String]) -> String? {
+        if let id = Self.externalID(from: guid, schemes: schemes) {
+            return id
+        }
+        for entry in guids ?? [] {
+            if let id = Self.externalID(from: entry.id, schemes: schemes) {
+                return id
             }
         }
-        
-        // Check the guids array for IMDb entries
-        if let guids = guids {
-            for guidEntry in guids {
-                if let imdbID = extractIMDbID(from: guidEntry.id) {
-                    return imdbID
-                }
-            }
-        }
-        
         return nil
     }
-    
-    private func extractIMDbID(from guid: String) -> String? {
-        // Plex stores IMDb IDs in formats like:
-        // "imdb://tt1234567"
-        // "com.plexapp.agents.imdb://tt1234567?lang=en"
-        
-        if guid.contains("imdb://") {
-            return guid.components(separatedBy: "imdb://").last?.components(separatedBy: "?").first
-        } else if guid.contains("agents.imdb://") {
-            return guid.components(separatedBy: "agents.imdb://").last?.components(separatedBy: "?").first
-        }
-        
-        return nil
+
+    /// Plex writes provider IDs as `imdb://tt1234567`, `tmdb://1585`, or with a
+    /// legacy agent prefix like `com.plexapp.agents.thetvdb://73141/1/1?lang=en`.
+    static func externalID(from guid: String?, schemes: [String]) -> String? {
+        guard let guid, let separator = guid.range(of: "://") else { return nil }
+
+        let scheme = guid[guid.startIndex..<separator.lowerBound].lowercased()
+        guard schemes.contains(where: { scheme == $0 || scheme.hasSuffix(".\($0)") }) else { return nil }
+
+        // Trim the query string and any trailing season/episode path components.
+        var value = String(guid[separator.upperBound...])
+        value = value.components(separatedBy: "?").first ?? value
+        value = value.components(separatedBy: "/").first ?? value
+        return value.isEmpty ? nil : value
     }
 }
 
@@ -639,356 +541,6 @@ struct PlexErrorResponse: Codable {
     }
 }
 
-
-// MARK: - IMDb Models
-
-// IMDb Person Search Response
-struct IMDbPersonSearchResponse: Codable {
-    let results: [IMDbPersonSearchResult]
-}
-
-struct IMDbPersonSearchResult: Codable, Identifiable {
-    let id: String // IMDb name ID (nm0000001 format)
-    let name: String
-    let profilePath: String?
-    let knownForDepartment: String?
-    let popularity: Double
-    let knownFor: [IMDbKnownForMovie]?
-}
-
-struct IMDbKnownForMovie: Codable, Identifiable {
-    let id: String // IMDb title ID (tt0000001 format)
-    let title: String?
-    let releaseDate: String?
-    let posterPath: String?
-    let mediaType: String
-
-    var displayTitle: String {
-        return title ?? "Unknown Title"
-    }
-}
-
-// IMDb Person Details Response
-struct IMDbPersonDetails: Codable, Identifiable {
-    let id: String // IMDb name ID
-    let name: String
-    let alternativeNames: [String]?
-    let biography: String?
-    let birthday: String?
-    let deathday: String?
-    let placeOfBirth: String?
-    let profilePath: String?
-    let knownForDepartment: String?
-    let popularity: Double
-    let heightCm: Int?
-    let birthName: String?
-    let meterRanking: MeterRanking?
-}
-
-struct MeterRanking: Codable {
-    let currentRank: Int?
-    let changeDirection: String?
-    let difference: Int?
-    
-    var isRising: Bool {
-        return changeDirection?.uppercased() == "UP"
-    }
-    
-    var isFalling: Bool {
-        return changeDirection?.uppercased() == "DOWN"
-    }
-}
-
-// IMDb Person Movie Credits Response
-struct IMDbPersonMovieCredits: Codable {
-    let cast: [IMDbMovieCredit]
-    let crew: [IMDbMovieCredit]
-}
-
-struct IMDbMovieCredit: Codable, Identifiable {
-    let id: String // IMDb title ID
-    let title: String
-    let character: String?
-    let job: String?
-    let releaseDate: String?
-    let posterPath: String?
-    let voteAverage: Double
-    let popularity: Double
-    let episodeCount: Int?
-}
-
-// IMDb Movie Search Response
-struct IMDbMovieSearchResponse: Codable {
-    let results: [IMDbMovieSearchResult]
-}
-
-struct IMDbMovieSearchResult: Codable, Identifiable {
-    let id: String // IMDb title ID
-    let title: String
-    let releaseDate: String?
-    let overview: String?
-    let posterPath: String?
-    let voteAverage: Double
-    let popularity: Double
-}
-
-// IMDb Movie Details Response
-struct IMDbMovieDetails: Codable, Identifiable {
-    let id: String // IMDb title ID
-    let title: String
-    let originalTitle: String?
-    let releaseDate: String?
-    let runtime: Int? // in minutes
-    let overview: String?
-    let tagline: String?
-    let posterPath: String?
-    let backdropPath: String?
-    let voteAverage: Double
-    let voteCount: Int
-    let popularity: Double
-    let genres: [IMDbGenre]?
-    let productionCountries: [IMDbProductionCountry]?
-    let spokenLanguages: [IMDbSpokenLanguage]?
-    let productionCompanies: [IMDbProductionCompany]?
-    let budget: Int?
-    let revenue: Int?
-    let status: String? // Released, Post Production, etc.
-    let adult: Bool
-    
-    var displayTitle: String {
-        return title
-    }
-    
-    var releaseYear: String? {
-        guard let releaseDate = releaseDate else { return nil }
-        return String(releaseDate.prefix(4))
-    }
-    
-    var formattedRuntime: String? {
-        guard let runtime = runtime else { return nil }
-        let hours = runtime / 60
-        let minutes = runtime % 60
-        if hours > 0 {
-            return "\(hours)h \(minutes)m"
-        } else {
-            return "\(minutes)m"
-        }
-    }
-}
-
-struct IMDbGenre: Codable, Identifiable {
-    let id: Int
-    let name: String
-}
-
-struct IMDbProductionCountry: Codable {
-    let iso31661: String
-    let name: String
-    
-    private enum CodingKeys: String, CodingKey {
-        case iso31661 = "iso_3166_1"
-        case name
-    }
-}
-
-struct IMDbSpokenLanguage: Codable {
-    let iso6391: String
-    let name: String
-    
-    private enum CodingKeys: String, CodingKey {
-        case iso6391 = "iso_639_1"
-        case name
-    }
-}
-
-struct IMDbProductionCompany: Codable, Identifiable {
-    let id: Int
-    let name: String
-    let logoPath: String?
-    let originCountry: String
-    
-    private enum CodingKeys: String, CodingKey {
-        case id, name
-        case logoPath = "logo_path"
-        case originCountry = "origin_country"
-    }
-}
-
-// MARK: - IMDb REST API Internal Models
-
-struct TitleSearchResponse: Codable {
-    let results: [TitleSearchResult]
-}
-
-struct IMDbTitleDetailResponse: Codable {
-    let id: String
-    let primaryTitle: String?
-    let originalTitle: String?
-    let startYear: Int?
-    let runtimeMinutes: Int?
-    let plot: String?
-    let genres: [String]?
-    let rating: IMDbRating?
-    let primaryImage: IMDbImage?
-    let isAdult: Bool?
-    
-    enum CodingKeys: String, CodingKey {
-        case id, plot, genres, rating
-        case primaryTitle = "primary_title"
-        case originalTitle = "original_title"
-        case startYear = "start_year"
-        case runtimeMinutes = "runtime_minutes"
-        case primaryImage = "primary_image"
-        case isAdult = "is_adult"
-    }
-}
-
-struct IMDbRating: Codable {
-    let aggregateRating: Double?
-    let numVotes: Int?
-    
-    enum CodingKeys: String, CodingKey {
-        case aggregateRating = "aggregate_rating"
-        case numVotes = "num_votes"
-    }
-}
-
-struct IMDbImage: Codable {
-    let url: String?
-    let width: Int?
-    let height: Int?
-    
-    enum CodingKeys: String, CodingKey {
-        case url, width, height
-    }
-}
-
-struct TitleSearchResult: Codable {
-    let id: String
-    let primaryTitle: String
-    let startYear: Int?
-    let plot: String?
-    let genres: [String]?
-    let rating: RestRating?
-    let primaryImage: RestImage?
-
-    enum CodingKeys: String, CodingKey {
-        case id, plot, genres, rating
-        case primaryTitle = "primary_title"
-        case startYear = "start_year"
-        case primaryImage = "primary_image"
-    }
-}
-
-struct RestCreditsResponse: Codable {
-    let credits: [RestCredit]
-}
-
-struct RestCredit: Codable {
-    let name: RestName
-    let category: String
-    let characters: [String]?
-}
-
-struct RestName: Codable {
-    let id: String
-    let displayName: String
-    let primaryImage: RestImage?
-    let birthDate: RestBirthDate?
-    let deathDate: RestBirthDate?
-    let birthLocation: String?
-    let deathLocation: String?
-    let deathReason: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case displayName = "display_name"
-        case primaryImage = "primary_image"
-        case birthDate = "birth_date"
-        case deathDate = "death_date"
-        case birthLocation = "birth_location"
-        case deathLocation = "death_location"
-        case deathReason = "death_reason"
-    }
-}
-
-struct RestPersonInfo: Codable {
-    let id: String
-    let displayName: String
-    let primaryImage: RestImage?
-    let biography: String?
-    let birthDate: RestBirthDate?
-    let birthLocation: String?
-    let deathDate: RestBirthDate?
-    let deathLocation: String?
-    let deathReason: String?
-    let primaryProfessions: [String]?
-
-    enum CodingKeys: String, CodingKey {
-        case id, biography
-        case displayName = "display_name"
-        case primaryImage = "primary_image"
-        case birthDate = "birth_date"
-        case birthLocation = "birth_location"
-        case deathDate = "death_date"
-        case deathLocation = "death_location"
-        case deathReason = "death_reason"
-        case primaryProfessions = "primary_professions"
-    }
-}
-
-struct RestBirthDate: Codable {
-    let year: Int?
-    let month: Int?
-    let day: Int?
-}
-
-struct RestKnownForResponse: Codable {
-    let knownFor: [RestKnownForCredit]
-
-    enum CodingKeys: String, CodingKey {
-        case knownFor = "known_for"
-    }
-}
-
-struct RestKnownForCredit: Codable {
-    let title: RestKnownForTitle?
-    let category: String?
-    let characters: [String]?
-}
-
-struct RestKnownForTitle: Codable {
-    let id: String
-    let primaryTitle: String
-    let startYear: Int?
-    let genres: [String]?
-    let rating: RestRating?
-    let primaryImage: RestImage?
-    let plot: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, genres, rating, plot
-        case primaryTitle = "primary_title"
-        case startYear = "start_year"
-        case primaryImage = "primary_image"
-    }
-}
-
-struct RestRating: Codable {
-    let aggregateRating: Double
-    let votesCount: Int
-
-    enum CodingKeys: String, CodingKey {
-        case aggregateRating = "aggregate_rating"
-        case votesCount = "votes_count"
-    }
-}
-
-struct RestImage: Codable {
-    let url: String
-    let width: Int
-    let height: Int
-}
 
 // MARK: - Wyzie Subtitle Models
 struct WyzieSubtitleResponse: Codable {

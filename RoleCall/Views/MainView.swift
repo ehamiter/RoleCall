@@ -7,26 +7,30 @@
 
 import SwiftUI
 
-// Persistent storage to prevent actor name loss during state refreshes
-class ActorNameStore: ObservableObject {
-    @Published var storedActorName: String = ""
-}
-
 struct MainView: View {
     @ObservedObject var plexService: PlexService
+    @ObservedObject var tmdbService: TMDBService
+
     @State private var movieMetadata: MovieMetadata?
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var isMovieInfoExpanded = false
-    @State private var showingActorDetail = false
     @State private var showingPosterDetail = false
-    @State private var selectedActorName = ""
-    @State private var pendingActorName = "" // Backup for actor name to prevent state loss
+    @State private var showingTitleDetail = false
     @State private var metadataTask: Task<Void, Never>? // Track current metadata loading task
 
-    // Persistent storage for actor name that survives state refreshes
-    @StateObject private var actorNameStore = ActorNameStore()
-    @StateObject private var imdbService = IMDbService()
+    // TMDB details for whatever is playing, used for the score chip and to give
+    // each cast member a TMDB id before their profile sheet opens.
+    @State private var tmdbContent: TMDBTitleContent?
+    @State private var tmdbTask: Task<Void, Never>?
+
+    /// The person whose profile sheet is open. Item-based presentation keeps the
+    /// selection alive across the session polling that refreshes this view.
+    @State private var personRoute: PersonRoute?
+
+    private var plexImages: PlexImageResolver {
+        PlexImageResolver(serverIP: plexService.settings.serverIP, token: plexService.settings.plexToken)
+    }
 
     var body: some View {
         ZStack {
@@ -74,11 +78,38 @@ struct MainView: View {
         .onDisappear {
             // Cancel any pending metadata task when view disappears
             metadataTask?.cancel()
+            tmdbTask?.cancel()
         }
         .onChange(of: plexService.selectedSessionIndex) { newValue in
             // Reload movie metadata when session selection changes
             print("🔄 MainView: Session selection changed to \(newValue)")
             loadMovieMetadata()
+        }
+        // Sheets live at the root so they work regardless of which parts of the
+        // card are on screen (an item without a cast list still opens details).
+        .sheet(item: $personRoute) { person in
+            PersonDetailView(
+                route: person,
+                tmdbService: tmdbService,
+                titleYear: movieMetadata?.year
+            )
+        }
+        .sheet(isPresented: $showingTitleDetail) {
+            if let movie = movieMetadata {
+                TitleDetailView(
+                    source: .plexItem(movie),
+                    tmdbService: tmdbService,
+                    plexImages: plexImages
+                )
+            }
+        }
+        .sheet(isPresented: $showingPosterDetail) {
+            if let movie = movieMetadata {
+                PosterDetailView(
+                    posterURL: posterURL(for: movie.thumb),
+                    movieTitle: movie.displayTitle // ✦ "Show — Episode" when a TV episode is playing
+                )
+            }
         }
     }
     
@@ -262,8 +293,14 @@ struct MainView: View {
                                 }
 
                                 // ✦ Rating chips, beside the poster; wrap to a 2nd line if the column is tight
-                                if let ratings = movie.ratings, !ratings.isEmpty {
-                                    ratingsView(ratings: ratings, imdbID: movie.imdbID)
+                                let chips = RatingChipsView(
+                                    ratings: movie.ratings ?? [],
+                                    imdbID: movie.imdbID,
+                                    tmdbScore: tmdbContent?.voteAverage,
+                                    tmdbURL: tmdbContent?.webURL
+                                )
+                                if !chips.isEmpty {
+                                    chips
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -300,6 +337,26 @@ struct MainView: View {
                         if let writers = movie.writers, !writers.isEmpty {
                             writersView(writers: writers)
                         }
+
+                        // Everything TMDB knows: streaming availability, trailers,
+                        // keywords, crew, recommendations.
+                        Button {
+                            showingTitleDetail = true
+                        } label: {
+                            HStack {
+                                Label("Full details", systemImage: "info.circle")
+                                    .font(.subheadline.weight(.semibold)) // ✦ the .fontWeight view modifier is iOS 16+
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(Color(.tertiarySystemFill))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(PlainButtonStyle())
                     }
                 }
                 .padding()
@@ -310,95 +367,6 @@ struct MainView: View {
             // Cast section - always visible with refined spacing
             if let roles = movie.roles, !roles.isEmpty {
                 castView(cast: roles)
-            }
-        }
-    }
-
-    // ✦ Shared capsule chip — consistent styling & a comfortable, legible 36pt height for every rating source.
-    @ViewBuilder
-    private func ratingChip<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 5) {
-            content()
-        }
-        .font(.subheadline.weight(.semibold)) // ✦ weight folded into Font (iOS 15-safe; the .fontWeight view modifier is iOS 16+)
-        .foregroundColor(.primary)
-        .padding(.horizontal, 12)
-        .frame(minHeight: 36) // ✦ uniform, easy-to-read chip height
-        .background(Color(.tertiarySystemFill), in: Capsule()) // ✦ single consistent surface, adapts to dark mode
-    }
-
-    // ✦ Rotten Tomatoes chip — tomato for critics, audience icon otherwise.
-    @ViewBuilder
-    private func rottenTomatoesChip(rating: MovieRating, value: Double) -> some View {
-        ratingChip {
-            if rating.type == "critic" {
-                Text((value >= 6.0) ? "🍅" : "🟢") // ✦ fresh vs. rotten at a glance
-            } else {
-                Image(systemName: "person.2.fill")
-                    .foregroundColor(.orange)
-            }
-            Text(formatRating(value))
-        }
-    }
-
-    // ✦ IMDb chip — recognizable gold badge with dark text (high contrast) and a full-chip tap target.
-    @ViewBuilder
-    private func imdbChip(value: Double?, url: URL?) -> some View {
-        let chip = ratingChip {
-            Text("IMDb")
-                .font(.caption)
-                .fontWeight(.heavy)
-                .foregroundColor(.black) // ✦ legible dark-on-gold like the real IMDb badge
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(
-                    Color(red: 0.96, green: 0.78, blue: 0.0),
-                    in: RoundedRectangle(cornerRadius: 3, style: .continuous)
-                )
-
-            if let value {
-                Text("\(formatRating(value)) / 10") // ✦ spell out the scale for clarity
-            } else {
-                Text("View")
-            }
-
-            if url != nil {
-                Image(systemName: "arrow.up.right")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-            }
-        }
-
-        if let url {
-            Link(destination: url) { chip }
-                .contentShape(Capsule()) // ✦ entire 36pt capsule is tappable — far better target than the old caption2 link
-        } else {
-            chip
-        }
-    }
-
-    // ✦ Unified rating chips (RT + IMDb) in a width-aware flow so they wrap to a
-    //   second line when sitting in the narrower column beside the poster.
-    private func ratingsView(ratings: [MovieRating], imdbID: String?) -> some View {
-        let imdbURL = imdbID.flatMap { URL(string: "https://www.imdb.com/title/\($0)/") }
-        let rtRatings = ratings.filter { $0.image?.contains("rottentomatoes") == true }
-        let imdbRatings = ratings.filter { $0.image?.contains("imdb") == true }
-
-        // Build the ordered chip list once: RT chips, then IMDb (or a link-only fallback).
-        var chips: [RatingChipModel] = rtRatings.compactMap { rating in
-            rating.value.map { .rottenTomatoes(rating: rating, value: $0) }
-        }
-        chips += imdbRatings.map { .imdb(id: $0.computedId, value: $0.value, url: imdbURL) }
-        if imdbRatings.isEmpty, let url = imdbURL {
-            chips.append(.imdb(id: "imdb-link", value: nil, url: url))
-        }
-
-        return WrappingFlowLayout(chips, spacing: 8) { chip in
-            switch chip {
-            case .rottenTomatoes(let rating, let value):
-                rottenTomatoesChip(rating: rating, value: value)
-            case .imdb(_, let value, let url):
-                imdbChip(value: value, url: url)
             }
         }
     }
@@ -566,23 +534,14 @@ struct MainView: View {
             LazyVGrid(columns: gridColumns, spacing: 16) {
                 ForEach(cast) { role in
                     Button(action: {
-                        print("🎬 MainView: User tapped actor button")
-                        print("   Role ID: '\(role.id)'")
-                        print("   Role Tag (Actor Name): '\(role.tag)'")
-                        print("   Role Role (Character): '\(role.role ?? "N/A")'")
-
-                        // Store in persistent store first
-                        actorNameStore.storedActorName = role.tag
-
-                        // Set both backup and primary actor name to prevent state loss during polling
-                        pendingActorName = role.tag
-                        selectedActorName = role.tag
-                        showingActorDetail = true
-
-                        print("   pendingActorName set to: '\(pendingActorName)'")
-                        print("   selectedActorName set to: '\(selectedActorName)'")
-                        print("   storedActorName set to: '\(actorNameStore.storedActorName)'")
-                        print("   showingActorDetail set to: \(showingActorDetail)")
+                        // The TMDB id comes from the credits already loaded for this
+                        // title; without it the profile sheet searches by name.
+                        personRoute = PersonRoute(
+                            name: role.tag,
+                            personID: tmdbService.personID(named: role.tag, in: tmdbContent),
+                            character: role.role,
+                            fallbackImageURL: plexImages.url(for: role.thumb)
+                        )
                     }) {
                         VStack(alignment: .leading, spacing: 8) {
                             // ✦ Fixed 2:3 portrait box that fills the grid column, so every
@@ -638,78 +597,15 @@ struct MainView: View {
             }
         }
         .padding(.horizontal, 16)
-        .sheet(isPresented: $showingActorDetail, onDismiss: {
-            print("🎭 MainView: Sheet dismissed, clearing actor names")
-            selectedActorName = ""
-            pendingActorName = ""
-            actorNameStore.storedActorName = ""
-        }) {
-            ActorDetailView(
-                actorName: {
-                    // Use primary state first, then backup, then persistent store
-                    let actorNameToUse = !selectedActorName.isEmpty ? selectedActorName :
-                                        !pendingActorName.isEmpty ? pendingActorName :
-                                        actorNameStore.storedActorName
-                    print("🎭 MainView: Presenting sheet with actor name: '\(actorNameToUse)'")
-                    print("   selectedActorName: '\(selectedActorName)'")
-                    print("   pendingActorName: '\(pendingActorName)'")
-                    print("   storedActorName: '\(actorNameStore.storedActorName)'")
-                    return actorNameToUse
-                }(),
-                imdbService: imdbService,
-                movieYear: movieMetadata?.year,
-                movieIMDbID: movieMetadata?.imdbID,
-                movieMetadata: movieMetadata
-            )
-        }
-        .sheet(isPresented: $showingPosterDetail) {
-            if let movie = movieMetadata {
-                PosterDetailView(
-                    posterURL: posterURL(for: movie.thumb),
-                    movieTitle: movie.displayTitle // ✦ "Show — Episode" when a TV episode is playing
-                )
-            }
-        }
     }
 
     // Helper functions for URLs
-    private func artURL(for artPath: String?) -> URL? {
-        guard let artPath = artPath else { return nil }
-
-        // If it's already a full URL (like metadata-static.plex.tv), use it directly
-        if artPath.hasPrefix("http://") || artPath.hasPrefix("https://") {
-            return URL(string: artPath)
-        }
-
-        // Otherwise, construct local server URL with auth token
-        let urlString = "http://\(plexService.settings.serverIP):32400\(artPath)?X-Plex-Token=\(plexService.settings.plexToken)"
-        return URL(string: urlString)
-    }
-
     private func posterURL(for thumbPath: String?) -> URL? {
-        guard let thumbPath = thumbPath else { return nil }
-
-        // If it's already a full URL (like metadata-static.plex.tv), use it directly
-        if thumbPath.hasPrefix("http://") || thumbPath.hasPrefix("https://") {
-            return URL(string: thumbPath)
-        }
-
-        // Otherwise, construct local server URL with auth token
-        let urlString = "http://\(plexService.settings.serverIP):32400\(thumbPath)?X-Plex-Token=\(plexService.settings.plexToken)"
-        return URL(string: urlString)
+        plexImages.url(for: thumbPath)
     }
 
     private func thumbnailURL(for thumbPath: String?) -> URL? {
-        guard let thumbPath = thumbPath else { return nil }
-
-        // If it's already a full URL (like metadata-static.plex.tv), use it directly
-        if thumbPath.hasPrefix("http://") || thumbPath.hasPrefix("https://") {
-            return URL(string: thumbPath)
-        }
-
-        // Otherwise, construct local server URL with auth token
-        let urlString = "http://\(plexService.settings.serverIP):32400\(thumbPath)?X-Plex-Token=\(plexService.settings.plexToken)"
-        return URL(string: urlString)
+        plexImages.url(for: thumbPath)
     }
 
     private func formatTime(_ milliseconds: Int) -> String {
@@ -760,6 +656,7 @@ struct MainView: View {
                         } else {
                             print("❌ No UltraBlurColors in movie data")
                         }
+                        self.loadTMDBContent(for: movie)
                     }
                     self.isLoading = false
                 }
@@ -774,6 +671,27 @@ struct MainView: View {
                     }
                 } else {
                     print("🔄 MainView: Metadata loading was cancelled")
+                }
+            }
+        }
+    }
+
+    /// Resolves the playing item on TMDB in the background. Failure is quiet by
+    /// design — the Plex metadata on screen is already useful on its own.
+    private func loadTMDBContent(for movie: MovieMetadata) {
+        tmdbTask?.cancel()
+        tmdbContent = nil
+
+        guard tmdbService.isConfigured else { return }
+
+        tmdbTask = Task {
+            do {
+                let content = try await tmdbService.content(for: movie.tmdbQuery)
+                guard !Task.isCancelled else { return }
+                tmdbContent = content
+            } catch {
+                if !Task.isCancelled {
+                    print("ℹ️ TMDB: no extended details for \(movie.displayTitle): \(error.localizedDescription)")
                 }
             }
         }
@@ -803,13 +721,6 @@ struct MainView: View {
         )
     }
 
-    // Helper function to safely format rating values
-    private func formatRating(_ value: Double) -> String {
-        if value.isNaN || value.isInfinite {
-            return "N/A"
-        }
-        return String(format: "%.1f", value)
-    }
 }
 
 // Color extension to handle hex colors
@@ -894,84 +805,6 @@ struct SimpleFlowLayout<Data: RandomAccessCollection, Content: View>: View where
     }
 }
 
-// ✦ One rating chip's data, so a heterogeneous chip list (RT + IMDb) can flow as Identifiable items.
-private enum RatingChipModel: Identifiable {
-    case rottenTomatoes(rating: MovieRating, value: Double)
-    case imdb(id: String, value: Double?, url: URL?)
-
-    var id: String {
-        switch self {
-        case .rottenTomatoes(let rating, _): return "rt-\(rating.computedId)"
-        case .imdb(let id, _, _): return "imdb-\(id)"
-        }
-    }
-}
-
-// ✦ Width-aware wrapping layout — lays items left-to-right and wraps to the next line
-//   based on the available width (unlike SimpleFlowLayout's fixed items-per-row chunking).
-//   iOS 15-safe (alignmentGuide technique; the Layout protocol is iOS 16+).
-struct WrappingFlowLayout<Data: RandomAccessCollection, Content: View>: View where Data.Element: Identifiable {
-    let items: Data
-    let spacing: CGFloat
-    let content: (Data.Element) -> Content
-
-    @State private var totalHeight: CGFloat = .zero
-
-    init(_ items: Data, spacing: CGFloat = 8, @ViewBuilder content: @escaping (Data.Element) -> Content) {
-        self.items = items
-        self.spacing = spacing
-        self.content = content
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            generate(in: geo)
-        }
-        .frame(height: totalHeight)
-    }
-
-    private func generate(in g: GeometryProxy) -> some View {
-        var width = CGFloat.zero
-        var height = CGFloat.zero
-        return ZStack(alignment: .topLeading) {
-            ForEach(items) { item in
-                content(item)
-                    .alignmentGuide(.leading) { d in
-                        if abs(width - d.width) > g.size.width { // ✦ doesn't fit — wrap to next line
-                            width = 0
-                            height -= d.height + spacing
-                        }
-                        let result = width
-                        if item.id == items.last?.id {
-                            width = 0 // last item: reset for the next layout pass
-                        } else {
-                            width -= d.width + spacing
-                        }
-                        return result
-                    }
-                    .alignmentGuide(.top) { _ in
-                        let result = height
-                        if item.id == items.last?.id {
-                            height = 0
-                        }
-                        return result
-                    }
-            }
-        }
-        .background(heightReader($totalHeight))
-    }
-
-    // Reports the laid-out content height back up so the GeometryReader frame can size to it.
-    private func heightReader(_ binding: Binding<CGFloat>) -> some View {
-        GeometryReader { geo -> Color in
-            DispatchQueue.main.async {
-                binding.wrappedValue = geo.size.height
-            }
-            return Color.clear
-        }
-    }
-}
-
 // Poster detail view for expanded poster display
 struct PosterDetailView: View {
     let posterURL: URL?
@@ -1023,7 +856,7 @@ struct PosterDetailView: View {
 }
 
 #Preview {
-    MainView(plexService: PlexService())
+    MainView(plexService: PlexService(), tmdbService: TMDBService())
 }
 
 // Custom modifier to conditionally apply frame dimensions  
