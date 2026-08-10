@@ -9,6 +9,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var plexService = PlexService()
+    @StateObject private var tmdbService = TMDBService()
     @State private var showingSettings = false
     @State private var isInitialSetup = false
     @State private var showingSessionSwap = false
@@ -18,7 +19,7 @@ struct ContentView: View {
             Group {
                 if plexService.isLoggedIn {
                     // Main app content when logged in - Now Playing focused
-                    MainView(plexService: plexService)
+                    MainView(plexService: plexService, tmdbService: tmdbService)
                 } else {
                     // Login view when not authenticated
                     LoginView(plexService: plexService) {
@@ -55,11 +56,11 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showingSettings) {
             if isInitialSetup {
-                SettingsView(plexService: plexService) {
+                SettingsView(plexService: plexService, tmdbService: tmdbService) {
                     isInitialSetup = false
                 }
             } else {
-                SettingsView(plexService: plexService)
+                SettingsView(plexService: plexService, tmdbService: tmdbService)
             }
         }
     }
